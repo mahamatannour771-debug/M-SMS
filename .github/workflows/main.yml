@@ -1,0 +1,143 @@
+import textwrap,os
+M='app/src/main/java/com/mysms/app/'
+F=['app/build.gradle.kts','app/src/main/AndroidManifest.xml',M+'Sms.kt',M+'Receivers.kt',M+'MainActivity.kt']
+D={f:open(f,encoding='utf-8').read().split('\n') for f in F}
+L=[]
+def use(i):
+    global L
+    L=D[F[i]]
+def put(a,b,mode='rep',start=None):
+    s=0 if not start else next(i for i,l in enumerate(L) if start in l)
+    i=next(i for i in range(s,len(L)) if L[i].strip()==a)
+    ind=' '*(len(L[i])-len(L[i].lstrip()))
+    new=[ind+x if x else x for x in textwrap.dedent(b).strip('\n').split('\n')]
+    L[i+(mode=='after'):i+1 if mode!='before' else i]=new
+
+os.makedirs('app/src/main/res/drawable',exist_ok=True)
+open('app/src/main/res/drawable/ic_app.xml','w').write('''<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#1B8A5A" android:pathData="M24,2a22,22 0,1 0,0.1 0z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M12,14h24v17H21l-7,6v-6h-2z"/>
+</vector>''')
+use(0)
+put('versionCode = 3','versionCode = 4'); put('versionName = "3.0"','versionName = "4.0"')
+use(1)
+put('android:label="رسائلي"','android:label="رسائلي"\nandroid:icon="@drawable/ic_app"')
+put('</application>','    <receiver android:name=".SentReceiver" android:exported="false" />\n</application>')
+use(2)
+put('val read: Boolean','val read: Boolean,\nval failed: Boolean = false')
+put('it.getInt(5) == 1','it.getInt(5) == 1,\ntype == Telephony.Sms.MESSAGE_TYPE_FAILED')
+use(3)
+put('if (Prefs.isBlocked(context, addr)) return','val blocked = Prefs.isBlocked(context, addr)')
+put('v.put(Telephony.Sms.READ, 0)','v.put(Telephony.Sms.READ, if (blocked) 1 else 0)')
+put('Notifier.show(context, addr, body)','if (!blocked) Notifier.show(context, addr, body)')
+put('// MMS غير مدعوم حاليا','Notifier.show(context, "MMS", "وصلت رسالة وسائط لا يدعم التطبيق عرضها")')
+put('class RespondService : Service() {','''
+class SentReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (resultCode == android.app.Activity.RESULT_OK) return
+        intent.data?.let {
+            val v = ContentValues()
+            v.put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_FAILED)
+            try { context.contentResolver.update(it, v, null, null) } catch (e: Exception) {}
+        }
+        android.widget.Toast.makeText(context, "فشل إرسال الرسالة", android.widget.Toast.LENGTH_LONG).show()
+    }
+}
+
+class RespondService : Service() {
+''')
+use(4)
+put('import android.app.AlertDialog','import android.app.AlertDialog\nimport android.app.PendingIntent')
+a=next(i for i,l in enumerate(L) if 'sm.sendMultipartTextMessage' in l)
+b=next(i for i in range(a,len(L)) if L[i].strip()=='renderMessages()')
+ind=' '*(len(L[a])-len(L[a].lstrip()))
+L[a:b]=[ind+x for x in textwrap.dedent('''
+val now = System.currentTimeMillis()
+var uri: Uri? = null
+if (Sms.isDefault(this)) {
+    val v = ContentValues()
+    v.put(Telephony.Sms.ADDRESS, addr)
+    v.put(Telephony.Sms.BODY, full)
+    v.put(Telephony.Sms.DATE, now)
+    v.put(Telephony.Sms.READ, 1)
+    uri = contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, v)
+} else {
+    localSent.add(Msg(-1, addr, full, now, true, true))
+}
+val si = Intent(this, SentReceiver::class.java).setData(uri)
+val pi = PendingIntent.getBroadcast(this, now.toInt(), si, PendingIntent.FLAG_IMMUTABLE)
+sm.sendMultipartTextMessage(addr, null, parts, ArrayList(parts.map { pi }), null)
+''').strip().split('\n')]
+put('wrap.addView(tv(fmtTime(m.date), 10f, fg3()), LinearLayout.LayoutParams(WRAP, WRAP))',
+ 'wrap.addView(tv(fmtTime(m.date) + if (m.failed) " · فشل الإرسال" else "", 10f, if (m.failed) Color.RED else fg3()), LinearLayout.LayoutParams(WRAP, WRAP))')
+# background list
+put('private var listQuery = ""','private var listQuery = ""\nprivate var loading = false')
+put('private fun refresh() {','''
+private fun loadAsync() {
+    loading = true
+    Thread {
+        val t = loadThreads()
+        runOnUiThread {
+            threads = t
+            loading = false
+            if (screen == 0) renderList()
+        }
+    }.start()
+}
+
+private fun refresh() {
+''')
+put('threads = loadThreads()','loadAsync()',start='private fun refresh()')
+put('renderList()','',start='loadAsync()\n' if False else 'private fun refresh()')
+put('threads = loadThreads()','loadAsync()',start='private fun showList()')
+put('return map','val bl = Prefs.blocked(this).map { key(it) }.toSet()\nmap.keys.removeAll(bl)\nreturn map')
+put('val msg = if (q.isEmpty()) "لا توجد رسائل" else "لا توجد نتائج"','val msg = if (loading) "جارٍ التحميل…" else if (q.isEmpty()) "لا توجد رسائل" else "لا توجد نتائج"')
+# design
+put('b.setOnClickListener { onClick() }','''
+b.setTextColor(Color.WHITE)
+b.isAllCaps = false
+b.stateListAnimator = null
+b.minWidth = 0
+b.minimumWidth = 0
+b.setPadding(dp(14), 0, dp(14), 0)
+b.background = round(accent(), 24)
+b.setOnClickListener { onClick() }
+''')
+put('private fun divider(): View {','''
+private fun round(color: Int, r: Int): GradientDrawable {
+    val g = GradientDrawable()
+    g.setColor(color)
+    g.cornerRadius = dp(r).toFloat()
+    return g
+}
+
+private fun divider(): View {
+''')
+put('styleInput(et)','styleInput(et)\net.background = round(bubbleIn(), 24)',start='private fun searchBox')
+put('item.setOnClickListener { onClick() }','''
+val line = LinearLayout(this)
+line.gravity = Gravity.CENTER_VERTICAL
+line.setPaddingRelative(dp(16), 0, 0, 0)
+val av = tv(title.trimStart('\\u200E').take(1), 18f, Color.WHITE, true)
+av.gravity = Gravity.CENTER
+av.background = round(accent(), 24)
+line.addView(av, LinearLayout.LayoutParams(dp(48), dp(48)))
+line.addView(item, LinearLayout.LayoutParams(0, WRAP, 1f))
+line.setOnClickListener { onClick() }
+item.setOnClickListener { onClick() }
+''',start='private fun row(')
+put('item.setOnLongClickListener {','line.setOnLongClickListener { onLong(); true }\nitem.setOnLongClickListener {',start='private fun row(')
+put('return item','return line',start='private fun row(')
+for f in F:
+    D[f]=[l.replace('رسائلي','MeSMS').replace('applicationId = "com.mysms.app"','applicationId = "com.mesms.app"') for l in D[f]]
+ic='app/src/main/res/drawable/ic_app.xml'
+x=open(ic).read().replace('#1B8A5A','#6A1B9A').replace('M12,14h24v17H21l-7,6v-6h-2z','M10,23L39,11L31,37L23,29z')
+open(ic,'w').write(x)
+for f in F:
+    open(f,'w',encoding='utf-8').write('\n'.join(D[f]))
+k=os.environ.get('KS')
+if k:
+    import base64
+    p=os.path.expanduser('~/.android')
+    os.makedirs(p,exist_ok=True)
+    open(p+'/debug.keystore','wb').write(base64.b64decode(k))
